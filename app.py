@@ -634,9 +634,31 @@ def shorten_id(
 def build_pyvis_html(
     definitions_by_id,
     references,
+    audit_issues,
 ) -> str:
     graph = nx.MultiDiGraph()
     defined_ids = set(definitions_by_id.keys())
+
+    warning_nodes: set[str] = set()
+
+    for issue in audit_issues:
+        if issue.get("severity") != "Warning":
+            continue
+
+        node_value = issue.get("node", "")
+
+        # Fragment collision warnings use the page base URL as the issue node.
+        if issue.get("issue", "").startswith("Possible fragment collision"):
+            base = node_value
+            for entity_id in defined_ids:
+                entity_base, _ = split_fragment(entity_id)
+                if entity_base == base:
+                    warning_nodes.add(entity_id)
+            continue
+
+        # Conflicting-definition warnings identify the entity directly.
+        if node_value in defined_ids:
+            warning_nodes.add(node_value)
 
     for entity_id, defs in definitions_by_id.items():
         type_labels = sorted(
@@ -670,7 +692,11 @@ def build_pyvis_html(
                     ),
                 ]
             ),
-            status="defined",
+            status=(
+                "warning"
+                if entity_id in warning_nodes
+                else "defined"
+            ),
         )
 
     for ref in references:
@@ -751,6 +777,10 @@ def build_pyvis_html(
 
         if status == "broken":
             node["color"] = "#f8d7da"
+            node["borderWidth"] = 3
+
+        elif status == "warning":
+            node["color"] = "#fed7aa"
             node["borderWidth"] = 3
 
         elif status == "template":
@@ -888,6 +918,7 @@ with graph_tab:
     else:
         st.caption(
             "Blue = defined entity · Red = broken reference · "
+            "Orange = warning-related entity · "
             "Purple = template-placeholder match · "
             "Yellow = implicit source node"
         )
@@ -896,6 +927,7 @@ with graph_tab:
             build_pyvis_html(
                 definitions_by_id,
                 references,
+                audit_issues,
             ),
             height=790,
             scrolling=True,
